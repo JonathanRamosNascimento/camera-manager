@@ -19,9 +19,12 @@
 //! A pasta `openvino/` é opcional e independente do GStreamer: se existir, aponta
 //! `INTEL_OPENVINO_DIR` para ela (a mesma variável que o instalador oficial da Intel
 //! define via `setupvars`), e o crate `openvino` (via `openvino-finder`) acha a
-//! biblioteca sozinho dentro de `runtime/bin/intel64/Release`. Sem essa pasta, nada
-//! muda: o OpenVINO só é achado se já estiver instalado no sistema (ou nem é achado,
-//! e tudo cai na CPU).
+//! biblioteca sozinho dentro de `runtime/bin/intel64/Release`. No Windows isso não
+//! basta: ao carregar `openvino_c.dll`, o sistema procura as DLLs de que ela depende
+//! (`openvino.dll`, `tbb12.dll`) no `PATH`, não na pasta dela; por isso as pastas do
+//! OpenVINO também entram no `PATH` do processo. Sem a pasta `openvino/`, nada muda: o
+//! OpenVINO só é achado se já estiver instalado no sistema (ou nem é achado, e tudo cai
+//! na CPU).
 //!
 //! Instalação normal (Linux, ou o Homebrew/MSYS2 do desenvolvedor) não tem essa
 //! pasta, então nada muda: valem os caminhos do sistema.
@@ -103,6 +106,26 @@ pub fn env_for(
     vars
 }
 
+/// `PATH` com as DLLs do OpenVINO empacotado na frente, ou `None` se ele não veio no
+/// pacote. Só é preciso no Windows (veja o topo do módulo).
+fn openvino_path(root: &Path, existing_path: Option<OsString>) -> Option<OsString> {
+    let runtime = root.join("openvino").join("runtime");
+    let mut dirs: Vec<PathBuf> = [
+        runtime.join("bin").join("intel64").join("Release"),
+        runtime.join("3rdparty").join("tbb").join("bin"),
+    ]
+    .into_iter()
+    .filter(|dir| dir.is_dir())
+    .collect();
+    if dirs.is_empty() {
+        return None;
+    }
+    if let Some(existing) = existing_path {
+        dirs.extend(std::env::split_paths(&existing));
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 /// Se o app está empacotado, aponta o ambiente para o pacote. Deve ser chamada
 /// no início do `main`, antes de criar threads e de inicializar GStreamer/GTK.
 pub fn configure() {
@@ -125,7 +148,13 @@ pub fn configure() {
         let _ = std::fs::create_dir_all(dir);
     }
 
-    for (key, value) in env_for(&root, &registry, std::env::var_os("XDG_DATA_DIRS")) {
+    let mut vars = env_for(&root, &registry, std::env::var_os("XDG_DATA_DIRS"));
+    if cfg!(windows)
+        && let Some(path) = openvino_path(&root, std::env::var_os("PATH"))
+    {
+        vars.push(("PATH", path));
+    }
+    for (key, value) in vars {
         // SAFETY: chamado no início do `main`, antes de qualquer thread (tokio,
         // GTK ou GStreamer) existir; ninguém lê o ambiente concorrentemente.
         unsafe { std::env::set_var(key, value) };
@@ -221,6 +250,20 @@ mod tests {
         fs::create_dir_all(dir.join("openvino/runtime/bin/intel64/Release")).unwrap();
         let vars = env_for(&dir, &dir.join("r.bin"), None);
         assert_eq!(get(&vars), Some(dir.join("openvino").into()));
+    }
+
+    #[test]
+    fn dlls_do_openvino_entram_na_frente_do_path() {
+        let dir = tempdir("openvino-path");
+        assert_eq!(openvino_path(&dir, Some("/usr/bin".into())), None);
+
+        let release = dir.join("openvino/runtime/bin/intel64/Release");
+        let tbb = dir.join("openvino/runtime/3rdparty/tbb/bin");
+        fs::create_dir_all(&release).unwrap();
+        fs::create_dir_all(&tbb).unwrap();
+        let path = openvino_path(&dir, Some("/usr/bin".into())).unwrap();
+        let parts: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(parts, [release, tbb, PathBuf::from("/usr/bin")]);
     }
 
     #[test]

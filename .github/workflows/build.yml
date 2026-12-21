@@ -65,7 +65,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            git zip base-devel
+            git zip unzip base-devel
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-rust
             mingw-w64-ucrt-x86_64-pkgconf
@@ -85,6 +85,18 @@ jobs:
       - name: Plugin gtk4paintablesink
         shell: msys2 {0}
         run: echo "GTK4_PLUGIN_DLL=$(tools/build-gtk4-plugin.sh "$PWD/gtk4-plugin")" >> "$GITHUB_ENV"
+      # Sem isto o pacote sai sem NPU/GPU Intel (sempre CPU). Para atualizar, troque a
+      # URL e o hash (o .sha256 fica ao lado do .zip no mesmo servidor).
+      - name: Runtime do OpenVINO (NPU/GPU Intel)
+        shell: msys2 {0}
+        env:
+          OPENVINO_URL: https://storage.openvinotoolkit.org/repositories/openvino/packages/2026.5.1/windows/openvino_toolkit_windows_2026.5.1.23908.ab249a03430_x86_64.zip
+          OPENVINO_SHA256: 4a54ac06632cf29b26a9803c287e3a390975c1e6475a3eac94d5ab4e5f3bb6c7
+        run: |
+          curl -fsSL --retry 3 -o openvino.zip "$OPENVINO_URL"
+          echo "$OPENVINO_SHA256  openvino.zip" | sha256sum -c -
+          unzip -q openvino.zip -d openvino-toolkit
+          echo "OPENVINO_RUNTIME_DIR=$(cd openvino-toolkit/*/ && pwd)" >> "$GITHUB_ENV"
       - name: Pacote (pasta, .zip e instalador)
         shell: msys2 {0}
         run: tools/package-windows.sh

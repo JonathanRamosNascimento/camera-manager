@@ -387,13 +387,13 @@ Os pacotes de Windows e macOS levam o GTK4 e o GStreamer **dentro** (a pasta tem
 algumas centenas de MB). O app se autoconfigura ao achar `lib/gstreamer-1.0` ao lado
 do executável (`src/bundle.rs`), sem script de lançamento.
 
-**OpenVINO embutido no Windows (opcional):** para o instalador já sair com suporte a
-NPU/GPU Intel sem o usuário instalar nada, defina `OPENVINO_RUNTIME_DIR` apontando para a
-pasta onde você extraiu o runtime Windows do OpenVINO (baixado à parte, em
+**OpenVINO embutido no Windows:** os instaladores gerados pelo CI já saem com suporte a
+NPU/GPU Intel. Ao empacotar à mão, defina `OPENVINO_RUNTIME_DIR` apontando para a pasta onde
+você extraiu o runtime Windows do OpenVINO, 2025.1 ou mais novo (baixado à parte, em
 [docs.openvino.ai](https://docs.openvino.ai/) — não vem pelo MSYS2/pacman):
 
 ```sh
-OPENVINO_RUNTIME_DIR=/c/openvino/w_openvino_toolkit_windows_2024.x.y \
+OPENVINO_RUNTIME_DIR=/c/openvino/openvino_toolkit_windows_2026.x.y \
 GTK4_PLUGIN_DLL=… tools/package-windows.sh
 ```
 
@@ -697,9 +697,8 @@ NPU, ignore esta seção: nada muda.
 
 A NPU é acessada pelo **OpenVINO**, que o app carrega em tempo de execução. No Linux ele
 **não vem junto** com o app (nem é preciso para compilar ou rodar; sem ele tudo continua na
-CPU); no Windows, se o instalador foi gerado com `OPENVINO_RUNTIME_DIR` definido (veja
-[Gerando os instaladores](#gerando-os-instaladores)), ele **já vem embutido** e não precisa
-instalar nada — pule direto para o [passo 4](#4-confira).
+CPU); no Windows ele **já vem embutido** no instalador e não precisa instalar nada além do
+driver da NPU (veja [Windows](#windows-1)).
 
 #### Linux
 
@@ -746,30 +745,25 @@ O `/dev/accel/accel0` é do grupo `render`. Sem acesso a ele, o OpenVINO enxerga
 
 #### Windows
 
-**Não testei numa máquina Windows de verdade** (desenvolvo no Linux); os passos abaixo são os
-esperados pela integração com o OpenVINO, mas trate como "deveria funcionar", não garantido.
-
-1. **Confirme que existe uma NPU:** Gerenciador de Dispositivos → categoria *Processadores
-   neurais* (ou `Get-PnpDevice -Class Neural -Status OK` no PowerShell). Só existe em Intel
-   Core Ultra (séries 1 e 2).
+1. **Confirme que existe uma NPU:** Gerenciador de Dispositivos → *Intel(R) AI Boost* (ou
+   `Get-PnpDevice -Class ComputeAccelerator -Status OK` no PowerShell). Só existe em Intel
+   Core Ultra.
 2. **Driver da NPU:** normalmente já vem pelo Windows Update; se não aparecer no Gerenciador
    de Dispositivos, baixe pelo [Intel Driver & Support Assistant](https://www.intel.com/content/www/us/en/support/detect.html)
    ou diretamente da página de drivers do seu modelo de notebook/placa.
-3. **OpenVINO:** o instalador oficial (`…-windows-x64-setup.exe`) já traz o OpenVINO
-   embutido **se** quem gerou o pacote definiu `OPENVINO_RUNTIME_DIR` (veja
-   [Gerando os instaladores](#gerando-os-instaladores)) — não precisa instalar nada à parte,
-   e não existe o equivalente ao passo 3 do Linux (não há grupo/permissão de dispositivo no
-   Windows). Se o seu pacote não tiver a pasta `openvino\` ao lado do `.exe`, ele não foi
-   gerado com o OpenVINO embutido; baixe o runtime Windows em
-   [docs.openvino.ai](https://docs.openvino.ai/) e copie manualmente o conteúdo de
-   `runtime\bin\intel64\Release` para dentro de `openvino\runtime\bin\intel64\Release`, ao
-   lado do `camera-manager.exe`.
+3. **OpenVINO:** vem dentro do instalador, na pasta `openvino\` ao lado do
+   `camera-manager.exe`. Se ela não existe, o seu pacote é antigo (ou foi gerado sem
+   `OPENVINO_RUNTIME_DIR`): instale a versão atual. Copiar a pasta à mão para uma versão
+   antiga não basta, porque ela não ajusta o `PATH` para achar as DLLs do OpenVINO.
 
 #### 4. Confira
 
 ```sh
 camera-manager --check
 ```
+
+No Windows, rode no PowerShell, na pasta do app, e com o `| Out-String` (o app não abre
+terminal, então sem isso nada aparece): `.\camera-manager.exe --check | Out-String`.
 
 A linha *Aceleração da identificação de objetos* deve dizer `OpenVINO vê CPU, NPU`. No app,
 abra o olho de uma câmera com a identificação ligada: a tela mostra **"Rodando em: NPU
@@ -793,10 +787,10 @@ permissão, modelo que ela não compila) volta para a CPU. GPUs NVIDIA/AMD não 
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
 | `--check` mostra `OpenVINO vê CPU` e "Atenção: … sem permissão" | (Linux) falta acesso a `/dev/accel/accel0` | passo 3 do Linux |
-| `--check` mostra "Atenção: há uma NPU, mas o OpenVINO não está instalado" | falta o OpenVINO | passo 2 (Linux) ou passo 3 (Windows) |
+| `--check` mostra "Atenção: há uma NPU, mas o OpenVINO não está instalado" | (Linux) falta o OpenVINO | passo 2 do Linux |
+| `--check` mostra "OpenVINO não encontrado" | (Windows) o pacote não traz o OpenVINO, ou é uma versão antiga | passo 3 do Windows |
 | `--check` vê a NPU, mas o app aberto **pelo ícone** mostra CPU (e pelo terminal, NPU) | (Linux) `systemd --user` ainda tem os grupos antigos | reinicie o computador |
 | `--check` vê só CPU e nada de "Atenção" | driver da NPU não carregou | Linux: passo 1, confira `dmesg \| grep -i vpu`. Windows: confira o driver no Gerenciador de Dispositivos |
-| (Windows) pacote não tem pasta `openvino\` ao lado do `.exe` | gerado sem `OPENVINO_RUNTIME_DIR` | veja passo 3 do Windows, ou gere de novo o pacote com a variável definida |
 | Log: "não consegui usar o dispositivo pedido" | o OpenVINO leu o modelo, mas a NPU não o compilou | o motivo vem no log; o app já está na CPU |
 
 O `--check` também pode imprimir um bloco `hwloc received invalid information`, comum em
